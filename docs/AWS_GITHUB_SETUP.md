@@ -398,7 +398,6 @@ aws iam attach-role-policy \
 **Create the following organization variables:**
 - `DEMO_R53_ZONE_NAME`: `demo.tak.nz`
 - `DEMO_STACK_NAME`: `Demo`
-- `DEMO_TEST_DURATION`: `300`
 
 **To add organization variables:**
 1. Go to organization **Settings → Secrets and variables → Actions**

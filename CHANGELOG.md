@@ -11,6 +11,9 @@
 ## Version History
 
 ### Pending Release
+- :arrow_up: `aws-cdk-lib` 2.278.0 and `aws-cdk` 2.1149.0 are already the latest releases, so they stay. Update `cross-spawn` 7.0.6 to 7.1.2 (critical advisories GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, a dev-only dependency of jest) and `minimatch` 11.0.9 to 11.0.10 (GHSA-3924-r96c-gp9w) in `package-lock.json`. Nothing else in the lock file changes
+- :rocket: Add `.npmrc` with `audit-level=critical`, as in the other TAK-NZ CDK repositories. `npm audit` now exits 0. The two low findings that remain come from the `minimatch` 11.0.9 copy bundled inside `aws-cdk-lib`, which npm overrides cannot change; the file says why and when to check again
+- :pencil2: Remove `DEMO_TEST_DURATION` from `docs/AWS_GITHUB_SETUP.md` section 3.2. No workflow uses it any more, and the organization variable is deleted
 - :rocket: Replace the Demo Testing Pipeline with a plain Demo Deployment. Demo stays on the `dev-test` profile and is no longer switched to the prod profile and back on every push to main. Removes the revert step, the `DEMO_TEST_DURATION` wait and the placeholder test
 - :bug: Fix the change-set validation, which never ran: creating the change set failed with a template format error and the script still printed "No resource replacements detected". `validate-changeset.sh` now takes the template that `cdk synth` wrote, blocks any resource delete (change action `Remove`), and ignores removals of `AWS::Lambda::Version`
 - :tada: Add `.github/accepted-deletes.txt`. A delete passes only when its logical ID is listed there, through a reviewed pull request
