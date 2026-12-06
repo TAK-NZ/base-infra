@@ -445,77 +445,50 @@ This ensures all code is reviewed and tested before reaching `main`, preventing 
 
 ## 5. Breaking Change Detection
 
-### 5.1 Overview
+### 5.1 What is blocked
 
-To prevent catastrophic failures when deploying infrastructure changes, a two-stage breaking change detection system is implemented:
+`scripts/github/validate-changeset.sh` creates a CloudFormation change set for the stack and stops the deploy if
+the change set **deletes any resource** (change action `Remove`). It runs in Demo Deployment and in Production
+Deployment, before `cdk deploy`. Resource replacements are not checked.
 
-1. **Stage 1 (PR Level)**: CDK diff analysis during pull requests - fast feedback
-2. **Stage 2 (Deploy Level)**: CloudFormation change set validation before demo deployment - comprehensive validation
+The change set is made from the template that the deploy step uses, with the same profile, stack name and
+context. Removals of `AWS::Lambda::Version` are ignored: CDK names that resource after the function's properties,
+so a new function image or code removes one Version and adds another. A Version is an immutable snapshot and
+holds no data.
 
-### 5.2 Stack-Specific Breaking Changes
+If CloudFormation cannot create the change set at all (for example an early validation error), the script
+prints a warning and skips the check. CloudFormation then enforces its own constraints during the deploy.
 
-**BaseInfra (Critical - Affects All Stacks):**
-- VPC CIDR block modifications
-- Subnet CIDR changes or deletions
-- KMS key replacements
-- Route53 hosted zone changes
-- ECS cluster name changes
-- S3 bucket replacements
+### 5.2 Accepting a deliberate delete
 
-**AuthInfra (Affects TakInfra):**
-- PostgreSQL database cluster replacements
-- Redis cluster replacements
-- EFS file system replacements
-- Application Load Balancer replacements
-- Secrets Manager secret deletions
+A delete passes only when its CloudFormation logical ID is listed in `.github/accepted-deletes.txt`. The
+failing step prints the logical IDs it blocked. Add them, with a comment, in the same pull request that
+removes the resource, so a reviewer sees both. Keep the entry until the change has reached Production (the
+next `v*` tag), because Demo and Production can see different deletes, then remove it in a later PR.
 
-**TakInfra (Leaf Stack):**
-- PostgreSQL database cluster replacements
-- EFS file system replacements
-- Network Load Balancer replacements
-- Secrets Manager secret deletions
+There is no override in the commit message or in a workflow input. For an emergency, deploy by hand with the
+break-glass procedure instead of the pipeline.
 
 ### 5.3 Implementation Requirements
 
-**For Each Repository (base-infra, auth-infra, tak-infra, CloudTAK, media-infra):**
+**For each repository (base-infra, auth-infra, tak-infra, CloudTAK, media-infra, utils-infra, ai-infra, TAKTeamManager):**
 
-1. **Create breaking change detection script** in `scripts/github/check-breaking-changes.sh`
-   - This script analyzes CDK diff output for patterns that indicate breaking changes
-   - It's included in this repository and can be copied to other repositories
-
-2. **Create change set validation script** in `scripts/github/validate-changeset.sh`
-   - This script creates a CloudFormation change set to detect resource replacements
-   - It's included in this repository and can be copied to other repositories
-
-3. **Create scripts directory structure**:
-```bash
-mkdir -p scripts/github
-chmod +x scripts/github/check-breaking-changes.sh
-chmod +x scripts/github/validate-changeset.sh
-```
-
-### 5.4 Override Mechanism
-
-To deploy breaking changes intentionally:
-
-1. **Include `[force-deploy]` in commit message**:
-```bash
-git commit -m "feat: update VPC CIDR for network expansion [force-deploy]"
-```
-
-2. **The workflows will detect the override and proceed with deployment**
-
-3. **Use with caution** - ensure dependent stacks are updated accordingly
+1. `scripts/github/validate-changeset.sh` (copy it from this repository). It looks for the synthesized template in
+   `cdk.out/` or `cdk/cdk.out/`.
+2. `.github/accepted-deletes.txt`, empty apart from its header comment.
+3. A `cdk synth` step in the workflow, before the script, with the same flags as the `cdk deploy` step.
 
 ## 6. GitHub Actions Workflows
 
 This repository includes GitHub Actions workflows for testing and deployment:
 
-- **cdk-test.yml**: Runs tests on pull requests and pushes
-- **demo-deploy.yml**: Deploys to demo environment on pushes to main
+- **cdk-test.yml**: Runs tests on pull requests, and is called by the two deployment workflows
+- **demo-deploy.yml** ("Demo Deployment"): Tests, validates the change set and deploys to the demo environment on pushes to main
 - **production-deploy.yml**: Deploys to production on version tags
 
-> **Note:** The demo workflow tests both prod and dev-test profiles in demo before production deployment.
+> **Note:** Demo stays on the `dev-test` profile for the whole run. It is not switched to the prod profile and back.
+> The prod profile is covered by the CDK unit tests, and by Production Deployment on a version tag. To try the prod
+> profile on a live stack, deploy it by hand to a Dev or Test environment.
 
 ## 7. Security Best Practices
 
@@ -611,25 +584,25 @@ Or set `"cloudTrail": { "enabled": false }` for the environment in `cdk.json`. A
 
 Test the setup:
 
-1. **Demo Testing:** Push to `main` branch → Should deploy demo with prod profile → Wait → Run tests → Revert to dev-test profile
+1. **Demo Deployment:** Push to `main` branch → Should run the tests, validate the change set and deploy demo with the dev-test profile
 2. **Production:** Create and push version tag (e.g., `git tag v2025.1 && git push origin v2025.1`) → Should require approval → Deploy after approval
 
 ### 8.1 Deployment Flow
 
 **Main Branch Push:**
 ```
-Push to main → Tests → Demo (prod profile) → Wait → Tests → Demo (dev-test profile)
+Push to main → Tests → Change set validation → Demo (dev-test profile)
 ```
 
 **Version Tag Push:**
 ```
-Tag v* → Tests → Production (prod profile) [requires approval]
+Tag v* → Tests → Change set validation → Production (prod profile) [requires approval]
 ```
 
 **Benefits:**
-- Cost optimization: Demo runs dev-test profile between deployments
-- Risk mitigation: Both profiles tested in demo before production
-- Separation: Independent workflows for demo testing vs production deployment
+- Demo is stable: it is not switched between profiles, so each push rolls the services once
+- Deletes are blocked in both environments unless a reviewed pull request accepts them
+- Separation: Independent workflows for demo and production deployment
 
 **Example production deployment:**
 ```bash

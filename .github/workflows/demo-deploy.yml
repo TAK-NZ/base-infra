@@ -1,5 +1,15 @@
-name: Demo Testing Pipeline
-
+name: Demo Deployment
+# This workflow deploys BaseInfra to the demo environment. It runs on pushes to main: tests the CDK
+# code, validates the change set and deploys.
+#
+# Demo stays on the dev-test profile the whole time. It is never switched to the prod profile and
+# back. The prod profile is covered by the CDK unit tests and, for a real deploy, by Production
+# Deployment on a version tag. To try the prod profile on a live stack, deploy it by hand to Test.
+#
+# Every CDK command uses the same flags, defined once in CDK_CONTEXT below:
+#   envType=dev-test               the profile Demo runs
+#   stackName=<DEMO_STACK_NAME>    deploy as TAK-<name>-*, not the "Dev" name baked into cdk.json
+#   r53ZoneName=<DEMO_R53_ZONE_NAME>  the Demo hosted zone
 on:
   push:
     branches: [main]
@@ -8,72 +18,45 @@ on:
       - '*.md'
       - '.gitignore'
   workflow_dispatch:
-
 concurrency:
   group: demo-deploy
   cancel-in-progress: false
-
 permissions:
   id-token: write
   contents: read
-
+env:
+  CDK_CONTEXT: >-
+    --context envType=dev-test
+    --context stackName=${{ vars.DEMO_STACK_NAME }}
+    --context r53ZoneName=${{ vars.DEMO_R53_ZONE_NAME }}
 jobs:
   test:
     uses: ./.github/workflows/cdk-test.yml
-
-  demo-prod-test:
+  deploy-demo:
     runs-on: ubuntu-latest
     environment: demo
     needs: test
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.DEMO_AWS_ROLE_ARN }}
           aws-region: ${{ secrets.DEMO_AWS_REGION }}
           role-session-name: GitHubActions-Demo
-
       - name: Install dependencies
         run: npm ci
-
-      - name: Validate CDK Synthesis (Prod Profile)
-        run: npm run cdk synth -- --context envType=prod --context stackName=${{ vars.DEMO_STACK_NAME }} --context r53ZoneName=${{ vars.DEMO_R53_ZONE_NAME }}
-
+      - name: Validate CDK Synthesis
+        run: npm run cdk synth -- $CDK_CONTEXT
       - name: Validate Change Set
-        run: |
-          # Check if override is requested
-          COMMIT_MSG="${{ github.event.head_commit.message }}"
-          if [[ "$COMMIT_MSG" == *"[force-deploy]"* ]]; then
-            echo "🚨 Force deploy detected - skipping change set validation"
-          else
-            ./scripts/github/validate-changeset.sh TAK-${{ vars.DEMO_STACK_NAME }}-BaseInfra
-          fi
-
-      - name: Deploy Demo with Prod Profile
-        run: npm run cdk deploy -- --context envType=prod --context stackName=${{ vars.DEMO_STACK_NAME }} --context r53ZoneName=${{ vars.DEMO_R53_ZONE_NAME }} --require-approval never
-
-      - name: Wait for Testing Period
-        run: sleep ${{ vars.DEMO_TEST_DURATION }}
-
-      - name: Run Automated Tests
-        run: |
-          echo "Placeholder for automated tests"
-          # TODO: Add health checks and integration tests
-          # curl -f https://${{ vars.DEMO_R53_ZONE_NAME }}/health || exit 1
-
-      - name: Validate CDK Synthesis (Dev-Test Profile)
-        run: npm run cdk synth -- --context envType=dev-test --context stackName=${{ vars.DEMO_STACK_NAME }} --context r53ZoneName=${{ vars.DEMO_R53_ZONE_NAME }}
-        if: always()
-
-      - name: Revert Demo to Dev-Test Profile
-        run: npm run cdk deploy -- --context envType=dev-test --context stackName=${{ vars.DEMO_STACK_NAME }} --context r53ZoneName=${{ vars.DEMO_R53_ZONE_NAME }} --require-approval never
-        if: always()
+        # Blocks the deploy when a resource would be deleted, unless its logical ID is listed
+        # in .github/accepted-deletes.txt (changed through a reviewed pull request).
+        run: ./scripts/github/validate-changeset.sh TAK-${{ vars.DEMO_STACK_NAME }}-BaseInfra
+      - name: Deploy Demo
+        run: npm run cdk deploy -- $CDK_CONTEXT --require-approval never

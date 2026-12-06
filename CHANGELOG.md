@@ -11,6 +11,14 @@
 ## Version History
 
 ### Pending Release
+- :rocket: Replace the Demo Testing Pipeline with a plain Demo Deployment. Demo stays on the `dev-test` profile and is no longer switched to the prod profile and back on every push to main. Removes the revert step, the `DEMO_TEST_DURATION` wait and the placeholder test
+- :bug: Fix the change-set validation, which never ran: creating the change set failed with a template format error and the script still printed "No resource replacements detected". `validate-changeset.sh` now takes the template that `cdk synth` wrote, blocks any resource delete (change action `Remove`), and ignores removals of `AWS::Lambda::Version`
+- :tada: Add `.github/accepted-deletes.txt`. A delete passes only when its logical ID is listed there, through a reviewed pull request
+- :rocket: Remove the `[force-deploy]` commit message override and the unused `force_deploy` dispatch input. No commit message is interpolated into a shell command any more
+- :rocket: Remove `scripts/github/check-breaking-changes.sh` and its workflow step, which compared against no deployed stack in CI
+- :rocket: Production Deployment synthesizes the prod template before validating the change set
+- :rocket: Stop running the CDK tests on every push to main as their own workflow. They still run on pull requests and inside the deployment workflows
+- :pencil2: Update `docs/AWS_GITHUB_SETUP.md` sections 5, 6 and 8
 - :tada: Add VPC Block Public Access (BPA) exclusions for the public subnets, so internet-facing load balancers stay reachable if account-level BPA is on or is enabled later. One `allow-bidirectional` exclusion is created per public subnet; private subnets are not excluded. The stack does not change the account-level BPA setting
 - :tada: Add the `networking.excludePublicSubnetsFromBpa` setting (default `true`) and the `--context excludePublicSubnetsFromBpa=false` override. An existing manual exclusion on a public subnet must be deleted or imported before the first deploy
 - :pencil2: Update `docs/PARAMETERS.md`, `docs/DEPLOYMENT_GUIDE.md`, `docs/ARCHITECTURE.md` and `docs/AWS_GITHUB_SETUP.md` for VPC BPA

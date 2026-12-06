@@ -4,12 +4,6 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      force_deploy:
-        description: 'Force deployment without tag'
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: production-deploy
@@ -53,17 +47,14 @@ jobs:
             npx cdk bootstrap aws://${{ secrets.PROD_AWS_ACCOUNT_ID }}/${{ secrets.PROD_AWS_REGION }} --context envType=prod
           fi
 
+      - name: Synthesize Production Template
+        # The change set is made from this template (cdk.out), so it has to be the one that gets
+        # deployed: same profile and context as the deploy step below.
+        run: npm run cdk synth -- --context envType=prod
       - name: Validate Production Change Set
-        run: |
-          # Check if override is requested
-          COMMIT_MSG="${{ github.event.head_commit.message }}"
-          if [[ "$COMMIT_MSG" == *"[force-deploy]"* ]]; then
-            echo "🚨 Force deploy detected - skipping change set validation"
-          else
-            # Use stack name from tag or default
-            STACK_NAME="TAK-Prod-BaseInfra"
-            ./scripts/github/validate-changeset.sh $STACK_NAME
-          fi
+        # Blocks the deploy when a resource would be deleted, unless its logical ID is listed
+        # in .github/accepted-deletes.txt (changed through a reviewed pull request).
+        run: ./scripts/github/validate-changeset.sh TAK-Prod-BaseInfra
 
       - name: Deploy Production
         run: npm run deploy:prod -- --require-approval never
