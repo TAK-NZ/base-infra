@@ -6,6 +6,7 @@
 - AWS Account with configured credentials
 - Public Route 53 hosted zone for your domain in the same account
 - Node.js 18+ and npm installed
+- For production: an AWS landing zone, see [Landing Zone Requirement](LANDING_ZONE.md). Development, Test and Demo do not need one
 
 ### **One-Command Deployment**
 ```bash

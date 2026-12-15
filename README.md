@@ -28,6 +28,7 @@ CloudTAK, MediaInfra, and UtilsInfra, in deployment order.
 - Public Route 53 hosted zone (e.g., `tak.nz`)
 - [Node.js](https://nodejs.org/) and npm installed
 - **ECS Service-Linked Role:** `aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com` (first time only)
+- **For production:** an AWS landing zone (see [Landing Zone Requirement](docs/LANDING_ZONE.md))
 - **For CI/CD deployment:** See [AWS & GitHub Setup Guide](docs/AWS_GITHUB_SETUP.md) for multi-account OIDC configuration
 
 ### Installation & Deployment
@@ -126,6 +127,7 @@ npx cdk deploy --context envType=prod
 - **[🏗️ Architecture Guide](docs/ARCHITECTURE.md)** - Technical architecture and design decisions  
 - **[⚡ Quick Reference](docs/QUICK_REFERENCE.md)** - Fast deployment commands and environment comparison
 - **[⚙️ Configuration Guide](docs/PARAMETERS.md)** - Complete configuration management reference
+- **[🏛 Landing Zone Requirement](docs/LANDING_ZONE.md)** - What production expects from the AWS landing zone
 - **[🧪 Test Organization](test/TEST_ORGANIZATION.md)** - Test structure and coverage information
 
 ## Security Features
