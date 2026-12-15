@@ -2,10 +2,20 @@
 
 set -e
 
+# Usage: validate-changeset.sh <stack-name> [<change-set-name>]
+#
+# Without a change set name the script creates a change set from the template that cdk synth wrote,
+# checks it and deletes it again (Demo and every other caller keep working as before).
+#
+# With a change set name it checks that existing change set, for example one made by
+# "cdk deploy --method=prepare-change-set --change-set-name <name>". It does not create one. A change set
+# that passes stays in place, so a later job can execute exactly what was checked. A change set that fails is
+# deleted, so it cannot be executed.
 STACK_NAME="$1"
+EXISTING_CHANGESET="$2"
 
 if [ -z "$STACK_NAME" ]; then
-    echo "Usage: $0 <stack-name>"
+    echo "Usage: $0 <stack-name> [<change-set-name>]"
     exit 1
 fi
 
@@ -17,55 +27,59 @@ if ! aws cloudformation describe-stacks --stack-name "$STACK_NAME" &>/dev/null; 
     exit 0
 fi
 
-# Upload template to S3 for large templates
-# The synthesized template: cdk.out at the repo root, or cdk/cdk.out when the CDK app is in a subfolder.
-TEMPLATE_FILE=""
-for dir in cdk.out cdk/cdk.out; do
-    if [ -f "$dir/$STACK_NAME.template.json" ]; then
-        TEMPLATE_FILE="$dir/$STACK_NAME.template.json"
-        break
-    fi
-done
-if [ -z "$TEMPLATE_FILE" ]; then
-    echo "❌ No synthesized template for $STACK_NAME in cdk.out or cdk/cdk.out. Run cdk synth first."
-    exit 1
-fi
-TEMPLATE_SIZE=$(wc -c < "$TEMPLATE_FILE")
-
-if [ "$TEMPLATE_SIZE" -gt 51200 ]; then
-    echo "📤 Template is large ($TEMPLATE_SIZE bytes), uploading to S3..."
-    
-    # Get CDK bootstrap bucket
-    # shellcheck disable=SC2016 # the backticks belong to the JMESPath literal
-    CDK_BUCKET=$(aws cloudformation describe-stacks \
-        --stack-name CDKToolkit \
-        --query 'Stacks[0].Outputs[?OutputKey==`BucketName`].OutputValue' \
-        --output text)
-    
-    if [ -z "$CDK_BUCKET" ]; then
-        echo "❌ CDK bootstrap bucket not found. Run 'cdk bootstrap' first."
+if [ -n "$EXISTING_CHANGESET" ]; then
+    CHANGESET_NAME="$EXISTING_CHANGESET"
+else
+    # Upload template to S3 for large templates
+    # The synthesized template: cdk.out at the repo root, or cdk/cdk.out when the CDK app is in a subfolder.
+    TEMPLATE_FILE=""
+    for dir in cdk.out cdk/cdk.out; do
+        if [ -f "$dir/$STACK_NAME.template.json" ]; then
+            TEMPLATE_FILE="$dir/$STACK_NAME.template.json"
+            break
+        fi
+    done
+    if [ -z "$TEMPLATE_FILE" ]; then
+        echo "❌ No synthesized template for $STACK_NAME in cdk.out or cdk/cdk.out. Run cdk synth first."
         exit 1
     fi
+    TEMPLATE_SIZE=$(wc -c < "$TEMPLATE_FILE")
+
+    if [ "$TEMPLATE_SIZE" -gt 51200 ]; then
+        echo "📤 Template is large ($TEMPLATE_SIZE bytes), uploading to S3..."
     
-    # Upload template
-    TEMPLATE_KEY="changeset-validation/$(basename "$TEMPLATE_FILE")"
-    aws s3 cp "$TEMPLATE_FILE" "s3://$CDK_BUCKET/$TEMPLATE_KEY"
-    TEMPLATE_URL="https://s3.amazonaws.com/$CDK_BUCKET/$TEMPLATE_KEY"
+        # Get CDK bootstrap bucket
+        # shellcheck disable=SC2016 # the backticks belong to the JMESPath literal
+        CDK_BUCKET=$(aws cloudformation describe-stacks \
+            --stack-name CDKToolkit \
+            --query 'Stacks[0].Outputs[?OutputKey==`BucketName`].OutputValue' \
+            --output text)
     
-    TEMPLATE_ARGS=(--template-url "$TEMPLATE_URL")
-else
-    TEMPLATE_ARGS=(--template-body "file://$TEMPLATE_FILE")
+        if [ -z "$CDK_BUCKET" ]; then
+            echo "❌ CDK bootstrap bucket not found. Run 'cdk bootstrap' first."
+            exit 1
+        fi
+    
+        # Upload template
+        TEMPLATE_KEY="changeset-validation/$(basename "$TEMPLATE_FILE")"
+        aws s3 cp "$TEMPLATE_FILE" "s3://$CDK_BUCKET/$TEMPLATE_KEY"
+        TEMPLATE_URL="https://s3.amazonaws.com/$CDK_BUCKET/$TEMPLATE_KEY"
+    
+        TEMPLATE_ARGS=(--template-url "$TEMPLATE_URL")
+    else
+        TEMPLATE_ARGS=(--template-body "file://$TEMPLATE_FILE")
+    fi
+
+    # Create changeset
+    CHANGESET_NAME="github-actions-$(date +%s)"
+    aws cloudformation create-change-set \
+        --stack-name "$STACK_NAME" \
+        --change-set-name "$CHANGESET_NAME" \
+        "${TEMPLATE_ARGS[@]}" \
+        --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
+        --change-set-type UPDATE
+
 fi
-
-# Create changeset
-CHANGESET_NAME="github-actions-$(date +%s)"
-aws cloudformation create-change-set \
-    --stack-name "$STACK_NAME" \
-    --change-set-name "$CHANGESET_NAME" \
-    "${TEMPLATE_ARGS[@]}" \
-    --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
-    --change-set-type UPDATE
-
 # Wait for changeset creation and check status
 echo "⏳ Waiting for changeset creation..."
 STATUS=""
@@ -82,13 +96,26 @@ done
 
 # If the changeset failed to be created (e.g. EarlyValidation), skip validation
 # rather than blocking the deploy — we cannot evaluate changes if CF won't create the set.
+# A change set that was handed in is different: the caller will execute it, so anything other than a
+# usable change set stops here.
 if [ "$STATUS" = "FAILED" ]; then
     REASON=$(aws cloudformation describe-change-set \
         --stack-name "$STACK_NAME" \
         --change-set-name "$CHANGESET_NAME" \
         --query "StatusReason" --output text 2>/dev/null)
-    echo "⚠️  Changeset creation failed (cannot validate): $REASON"
-    echo "ℹ️  Skipping changeset validation — the deploy will proceed and CloudFormation will enforce constraints."
+    if [ -n "$EXISTING_CHANGESET" ]; then
+        aws cloudformation delete-change-set \
+            --stack-name "$STACK_NAME" \
+            --change-set-name "$CHANGESET_NAME" 2>/dev/null || true
+        if echo "$REASON" | grep -qiE "didn't contain changes|no updates are to be performed"; then
+            echo "✅ The change set contains no changes"
+            exit 0
+        fi
+        echo "❌ The change set could not be created: $REASON"
+        exit 1
+    fi
+    echo "⚠  Changeset creation failed (cannot validate): $REASON"
+    echo "ℹ  Skipping changeset validation — the deploy will proceed and CloudFormation will enforce constraints."
     aws cloudformation delete-change-set \
         --stack-name "$STACK_NAME" \
         --change-set-name "$CHANGESET_NAME" 2>/dev/null || true
@@ -97,7 +124,10 @@ if [ "$STATUS" = "FAILED" ]; then
     fi
     exit 0
 fi
-
+if [ -n "$EXISTING_CHANGESET" ] && [ "$STATUS" != "CREATE_COMPLETE" ]; then
+    echo "❌ Change set $CHANGESET_NAME is not ready (status: ${STATUS:-not found})"
+    exit 1
+fi
 # Get changeset details. CloudFormation names a deleted resource Action "Remove" (under ResourceChange).
 # With BLOCK_REPLACEMENTS=true, a resource that is replaced (Replacement "True") counts as well: a replacement
 # deletes the old resource, with the data it holds. It is off by default.
@@ -161,14 +191,14 @@ if [ "$BLOCKED" != "[]" ]; then
     echo "💡 If this is intended, add the logical ID to .github/accepted-deletes.txt in a pull request."
     exit 1
 fi
-# Clean up changeset
-aws cloudformation delete-change-set \
-    --stack-name "$STACK_NAME" \
-    --change-set-name "$CHANGESET_NAME"
-
+# Clean up changeset (a change set that was handed in stays, so it can be executed)
+if [ -z "$EXISTING_CHANGESET" ]; then
+    aws cloudformation delete-change-set \
+        --stack-name "$STACK_NAME" \
+        --change-set-name "$CHANGESET_NAME"
+fi
 # Clean up S3 template if uploaded
 if [ -n "$CDK_BUCKET" ] && [ -n "$TEMPLATE_KEY" ]; then
     aws s3 rm "s3://$CDK_BUCKET/$TEMPLATE_KEY"
 fi
-
 echo "✅ No breaking changes detected"
