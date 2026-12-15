@@ -12,6 +12,7 @@ import { createEcsResources, createEcrResources, createKmsResources, createS3Res
 import { createVpcEndpoints } from './constructs/endpoints';
 import { createAcmCertificate } from './constructs/acm';
 import { createCloudTrailResources } from './constructs/cloudtrail';
+import { createVpcFlowLogs } from './constructs/flow-logs';
 
 // Utility imports
 import { registerOutputs } from './outputs';
@@ -51,6 +52,16 @@ export class BaseInfraStack extends cdk.Stack {
 
     // Create AWS resources
     const { vpc, ipv6CidrBlock, vpcLogicalId } = createVpcL2Resources(this, vpcCidr, enableRedundantNatGateways, excludePublicSubnetsFromBpa);
+    // VPC flow logs go to a bucket owned by the landing zone's log archive. Unset means off.
+    if (envConfig.vpcFlowLogs?.destinationBucketArn) {
+      createVpcFlowLogs(this, vpc, envConfig.vpcFlowLogs);
+    } else if (props.environment === 'prod') {
+      cdk.Annotations.of(this).addWarningV2(
+        '@tak-nz/base-infra:flow-logs-destination-not-set',
+        'No VPC flow log destination is set, so this production stack records no flow logs. ' +
+        'Set vpcFlowLogs.destinationBucketArn in cdk.json or --context flowLogsDestinationBucketArn=<bucket ARN>.'
+      );
+    }
     const { ecsCluster } = createEcsResources(this, this.stackName, vpc);
     const { kmsKey, kmsAlias } = createKmsResources(this, this.stackName, enableKeyRotation, removalPolicy);
     const { ecrArtifactsRepo, ecrEtlTasksRepo } = createEcrResources(this, this.stackName, imageRetentionCount, scanOnPush, removalPolicy, kmsKey);

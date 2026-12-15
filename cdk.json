@@ -46,6 +46,9 @@
       "cloudTrail": {
         "enabled": true,
         "logRetentionDays": 90
+      },
+      "vpcFlowLogs": {
+        "maxAggregationInterval": 600
       }
     },
     "prod": {
@@ -77,6 +80,9 @@
       "cloudTrail": {
         "enabled": true,
         "logRetentionDays": 90
+      },
+      "vpcFlowLogs": {
+        "maxAggregationInterval": 600
       }
     },
     "tak-defaults": {

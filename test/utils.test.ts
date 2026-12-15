@@ -88,6 +88,22 @@ describe('Utility Functions', () => {
       expect(applyContextOverrides(makeApp('false'), baseConfig).cloudTrail.logRetentionDays).toBe(90);
     });
 
+    it('overrides vpcFlowLogs from context and keeps the environment block values otherwise', () => {
+      const makeApp = (values: Record<string, unknown>) => ({
+        node: { tryGetContext: jest.fn((key) => values[key]) }
+      } as any);
+      const arn = 'arn:aws:s3:::central-log-archive';
+      // Unset everywhere: the block stays absent, so no flow logs
+      expect(applyContextOverrides(makeApp({}), createTestConfig()).vpcFlowLogs).toBeUndefined();
+      // Context wins over the block, and string intervals become numbers
+      const base = createTestConfig({ vpcFlowLogs: { destinationBucketArn: 'arn:aws:s3:::from-config', maxAggregationInterval: 600 } });
+      expect(applyContextOverrides(makeApp({ flowLogsDestinationBucketArn: arn, flowLogsMaxAggregationInterval: '60' }), base).vpcFlowLogs)
+        .toEqual({ destinationBucketArn: arn, maxAggregationInterval: 60 });
+      expect(applyContextOverrides(makeApp({}), base).vpcFlowLogs)
+        .toEqual({ destinationBucketArn: 'arn:aws:s3:::from-config', maxAggregationInterval: 600 });
+      // An empty string clears the destination from the command line
+      expect(applyContextOverrides(makeApp({ flowLogsDestinationBucketArn: '' }), base).vpcFlowLogs?.destinationBucketArn).toBeUndefined();
+    });
     it('overrides networking.excludePublicSubnetsFromBpa, including CLI string values', () => {
       const makeApp = (value: unknown) => ({
         node: { tryGetContext: jest.fn((key) => (key === 'excludePublicSubnetsFromBpa' ? value : undefined)) }

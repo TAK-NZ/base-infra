@@ -7,6 +7,16 @@
  * Context-based configuration interface matching cdk.context.json structure
  * This is used directly by the stack without complex transformations
  */
+/**
+ * VPC flow logs go to an S3 bucket owned by someone else (the log archive of
+ * the landing zone). Flow logs are created only when destinationBucketArn is set.
+ */
+export interface VpcFlowLogsConfig {
+  /** S3 bucket ARN, with an optional /<prefix>. Unset means no flow logs. */
+  destinationBucketArn?: string;
+  /** Seconds to aggregate a flow record: 60 or 600 (default 600). */
+  maxAggregationInterval?: number;
+}
 export interface ContextEnvironmentConfig {
   stackName: string;
   r53ZoneName: string;
@@ -38,4 +48,6 @@ export interface ContextEnvironmentConfig {
     enabled: boolean;
     logRetentionDays: number;
   };
+  /** Optional. Treated as unset (no flow logs) when omitted. */
+  vpcFlowLogs?: VpcFlowLogsConfig;
 }

@@ -4,7 +4,7 @@
  */
 
 import * as cdk from 'aws-cdk-lib';
-import { ContextEnvironmentConfig } from '../stack-config';
+import { ContextEnvironmentConfig, VpcFlowLogsConfig } from '../stack-config';
 
 /**
  * Applies context overrides to environment configuration
@@ -60,9 +60,23 @@ export function applyContextOverrides(
       // CLI context values arrive as strings, so "false" must not be treated as truthy
       enabled: parseBooleanContext(app.node.tryGetContext('createCloudTrail')) ?? baseConfig.cloudTrail.enabled,
     },
+    vpcFlowLogs: applyFlowLogOverrides(app, baseConfig),
   };
 }
 
+function applyFlowLogOverrides(app: cdk.App, baseConfig: ContextEnvironmentConfig): VpcFlowLogsConfig | undefined {
+  const destinationBucketArn = app.node.tryGetContext('flowLogsDestinationBucketArn') ?? baseConfig.vpcFlowLogs?.destinationBucketArn;
+  const interval = app.node.tryGetContext('flowLogsMaxAggregationInterval') ?? baseConfig.vpcFlowLogs?.maxAggregationInterval;
+  if (destinationBucketArn === undefined && interval === undefined) return undefined;
+  const result: VpcFlowLogsConfig = {};
+  // An empty string from the command line means "not set"
+  if (destinationBucketArn !== undefined && String(destinationBucketArn).trim() !== '') {
+    result.destinationBucketArn = String(destinationBucketArn).trim();
+  }
+  // CLI context values arrive as strings
+  if (interval !== undefined) result.maxAggregationInterval = Number(interval);
+  return result;
+}
 function parseBooleanContext(value: unknown): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value === 'string') return value.trim().toLowerCase() !== 'false';
