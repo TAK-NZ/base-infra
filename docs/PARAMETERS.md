@@ -140,6 +140,51 @@ To check or turn it off again, use `describe-vpc-block-public-access-options` an
 
 The log retention (`cloudTrail.logRetentionDays`, default `90`) is set in `cdk.json`.
 
+### **VPC Flow Logs Configuration**
+
+| Parameter | Description | dev-test | prod |
+|-----------|-------------|----------|------|
+| `flowLogsDestinationBucketArn` | S3 bucket that receives the flow logs, as `arn:aws:s3:::<bucket>` with an optional `/<prefix>`. Unset means no flow logs | unset | unset (warning) |
+| `flowLogsMaxAggregationInterval` | Seconds over which a flow record is aggregated: `60` or `600` | `600` | `600` |
+
+The stack never creates the bucket. In production it is the central log archive of the landing zone (see [Landing Zone Requirement](LANDING_ZONE.md)), which also decides retention, encryption and who can read the logs. When no destination is set in a production deploy, the synth prints a warning and creates no flow log. The same values can be set in `cdk.json` under `vpcFlowLogs.destinationBucketArn` and `vpcFlowLogs.maxAggregationInterval`. A command line value overrides `cdk.json`, and an empty value clears it.
+
+All traffic is logged. Besides the default fields each record has `vpc-id`, `subnet-id`, `tcp-flags`, `type`, `pkt-srcaddr`, `pkt-dstaddr`, `az-id`, `flow-direction`, `traffic-path` and `reject-reason`. With VPC Block Public Access on, traffic it drops shows `reject-reason` `BPA`.
+
+The bucket owner must allow log delivery to write to it. CloudFormation rejects the flow log when it can't, so a missing policy fails the deploy. The policy AWS documents for flow logs delivered to S3 (replace the placeholders, and use the prefix in the resource if the ARN has one):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AWSLogDeliveryWrite",
+      "Effect": "Allow",
+      "Principal": { "Service": "delivery.logs.amazonaws.com" },
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::<bucket>/AWSLogs/<account-id>/*",
+      "Condition": {
+        "StringEquals": { "s3:x-amz-acl": "bucket-owner-full-control", "aws:SourceAccount": "<account-id>" },
+        "ArnLike": { "aws:SourceArn": "arn:aws:logs:<region>:<account-id>:*" }
+      }
+    },
+    {
+      "Sid": "AWSLogDeliveryAclCheck",
+      "Effect": "Allow",
+      "Principal": { "Service": "delivery.logs.amazonaws.com" },
+      "Action": "s3:GetBucketAcl",
+      "Resource": "arn:aws:s3:::<bucket>",
+      "Condition": {
+        "StringEquals": { "aws:SourceAccount": "<account-id>" },
+        "ArnLike": { "aws:SourceArn": "arn:aws:logs:<region>:<account-id>:*" }
+      }
+    }
+  ]
+}
+```
+
+To try flow logs in an account without a landing zone, create a bucket in that account, attach this policy and deploy with `--context flowLogsDestinationBucketArn=arn:aws:s3:::<bucket>`.
+
 ---
 
 ## **Security Considerations**
@@ -245,6 +290,9 @@ npm run deploy:dev -- --context transparencyLoggingEnabled=false
 
 # Skip the CloudTrail trail (account already has one)
 npm run deploy:prod -- --context createCloudTrail=false
+
+# Send VPC flow logs to the log archive bucket (landing zone)
+npm run deploy:prod -- --context flowLogsDestinationBucketArn=arn:aws:s3:::<bucket>/vpc-flow-logs
 ```
 
 ### **Override Syntax Rules**
@@ -328,6 +376,10 @@ npm run deploy:dev -- --context tak-region="us-east-1"
 ### Security Configuration
 - `kms.enableKeyRotation`: Automatic KMS key rotation
 - `s3.enableVersioning`: S3 bucket versioning
+
+### VPC Flow Logs Configuration
+- `vpcFlowLogs.destinationBucketArn`: S3 bucket ARN for the flow logs (default unset, no flow logs; override with `--context flowLogsDestinationBucketArn=<arn>`)
+- `vpcFlowLogs.maxAggregationInterval`: `60` or `600` seconds (default `600`; override with `--context flowLogsMaxAggregationInterval=60`)
 
 ### CloudTrail Configuration
 - `cloudTrail.enabled`: Create the management events trail (default `true`, override with `--context createCloudTrail=false`)
