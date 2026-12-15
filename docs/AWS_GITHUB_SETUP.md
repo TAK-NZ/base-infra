@@ -446,9 +446,13 @@ This ensures all code is reviewed and tested before reaching `main`, preventing 
 
 ### 5.1 What is blocked
 
-`scripts/github/validate-changeset.sh` creates a CloudFormation change set for the stack and stops the deploy if
+`scripts/github/validate-changeset.sh` checks a CloudFormation change set for the stack and stops the deploy if
 the change set **deletes any resource** (change action `Remove`). It runs in Demo Deployment and in Production
-Deployment, before `cdk deploy`.
+Deployment.
+
+In Production Deployment the script creates its own change set from the synthesized template, checks it,
+deletes it, and the deploy step then runs `cdk deploy`. In Demo Deployment the deploy is split in a plan job and
+an apply job (section 5.4), and the script checks the change set that the plan job made.
 
 The change set is made from the template that the deploy step uses, with the same profile, stack name and
 context. Removals of `AWS::Lambda::Version` are ignored: CDK names that resource after the function's properties,
@@ -477,12 +481,39 @@ instead of through the pipeline.
 2. `.github/accepted-deletes.txt`, empty apart from its header comment.
 3. A `cdk synth` step in the workflow, before the script, with the same flags as the `cdk deploy` step.
 
+### 5.4 Plan and apply (Demo Deployment)
+
+Demo Deployment runs two jobs after the tests:
+
+1. **plan:** `cdk deploy --method=prepare-change-set --change-set-name github-<run id>-<attempt>` publishes the CDK
+   assets and creates the CloudFormation change set without executing it. `validate-changeset.sh <stack> <change set>`
+   checks that change set. A change set with an unaccepted delete is deleted, so it cannot be executed. One that
+   passes stays. The job summary lists every resource change, a separate list of IAM and security group changes,
+   and the IAM statement and security group tables from `cdk diff --security-only`. When the stack is already up
+   to date the plan finds nothing and the apply job is skipped.
+2. **apply:** `scripts/github/execute-changeset.sh <stack> <change set>` executes exactly that change set, waits
+   for the stack to settle and prints the outputs. It fails when the stack update fails or rolls back. It never runs
+   `cdk deploy`, so there is no `--require-approval` flag in it.
+
+The plan job passes `--require-approval never` to the CDK. Without a terminal the CDK would stop on any IAM or
+security group change with "terminal (TTY) is not attached", and the plan executes nothing. The approval that counts
+is the one in front of the apply job: required reviewers on the GitHub environment, which then see the plan first.
+The `demo` environment has no reviewers, so apply starts right after plan.
+
+CloudFormation deletes the other change sets of a stack when one is executed. A plan that was overtaken by another
+deploy therefore fails with `ChangeSetNotFound` instead of applying something nobody reviewed. Run the workflow again
+to get a fresh plan.
+
+Production Deployment still deploys in one job. The AWS role trust policies only accept the `environment:production`
+and `environment:demo` subjects (section 2), so a production plan job that runs outside the gated environment
+needs a second environment, for example `production-plan`, and a matching entry in the trust policy.
+
 ## 6. GitHub Actions Workflows
 
 This repository includes GitHub Actions workflows for testing and deployment:
 
 - **cdk-test.yml**: Runs tests on pull requests, and is called by the two deployment workflows
-- **demo-deploy.yml** ("Demo Deployment"): Tests, validates the change set and deploys to the demo environment on pushes to main
+- **demo-deploy.yml** ("Demo Deployment"): Tests, then a plan job (change set, validation, summary) and an apply job that executes that change set, on pushes to main
 - **production-deploy.yml**: Deploys to production on version tags
 
 > **Note:** Demo stays on the `dev-test` profile for the whole run. It is not switched to the prod profile and back.
@@ -590,7 +621,7 @@ Test the setup:
 
 **Main Branch Push:**
 ```
-Push to main → Tests → Change set validation → Demo (dev-test profile)
+Push to main → Tests → Plan (change set, validation, summary) → Apply (execute change set) → Demo (dev-test profile)
 ```
 
 **Version Tag Push:**

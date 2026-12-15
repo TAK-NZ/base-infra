@@ -6,6 +6,17 @@ name: Demo Deployment
 # back. The prod profile is covered by the CDK unit tests and, for a real deploy, by Production
 # Deployment on a version tag. To try the prod profile on a live stack, deploy it by hand to Test.
 #
+# The deploy is split in two jobs:
+#   plan   makes the CloudFormation change set with "cdk deploy --method=prepare-change-set" (it publishes the
+#          CDK assets and executes nothing), blocks resource deletes that are not accepted, and writes the
+#          change set and the IAM and security group changes to the job summary.
+#   apply  executes exactly that change set. It never runs "cdk deploy", so nothing in it can skip a check.
+# The plan job passes --require-approval never because the CDK would otherwise ask a question that nobody
+# can answer in CI, and it executes nothing. The approval that matters is the one in front of the apply job,
+# which a reviewer on the environment can give once the plan is on screen. The demo environment has no
+# reviewers, so apply starts straight after plan. This workflow is the rehearsal for the same split in the
+# production workflow.
+#
 # Every CDK command uses the same flags, defined once in CDK_CONTEXT below:
 #   envType=dev-test               the profile Demo runs
 #   stackName=<DEMO_STACK_NAME>    deploy as TAK-<name>-*, not the "Dev" name baked into cdk.json
@@ -32,10 +43,15 @@ env:
 jobs:
   test:
     uses: ./.github/workflows/cdk-test.yml
-  deploy-demo:
+  plan:
     runs-on: ubuntu-latest
     environment: demo
     needs: test
+    outputs:
+      has_changes: ${{ steps.validate.outputs.has_changes }}
+      change_set: ${{ steps.names.outputs.change_set }}
+    env:
+      STACK_NAME: TAK-${{ vars.DEMO_STACK_NAME }}-BaseInfra
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -49,14 +65,69 @@ jobs:
         with:
           role-to-assume: ${{ secrets.DEMO_AWS_ROLE_ARN }}
           aws-region: ${{ secrets.DEMO_AWS_REGION }}
-          role-session-name: GitHubActions-Demo
+          role-session-name: GitHubActions-Demo-Plan
       - name: Install dependencies
         run: npm ci
       - name: Validate CDK Synthesis
         run: npm run cdk synth -- $CDK_CONTEXT
+      - name: Name the change set
+        id: names
+        run: echo "change_set=github-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+      - name: Diff IAM and Security Group Changes
+        # For the job summary only. It never fails the plan: the change set check below is the gate.
+        continue-on-error: true
+        shell: bash
+        run: npm run cdk diff -- $CDK_CONTEXT --security-only 2>&1 | tee diff.log
+      - name: Prepare Change Set
+        run: |
+          npm run cdk deploy -- $CDK_CONTEXT \
+            --method=prepare-change-set \
+            --change-set-name "${{ steps.names.outputs.change_set }}" \
+            --require-approval never
       - name: Validate Change Set
+        id: validate
         # Blocks the deploy when a resource would be deleted, unless its logical ID is listed
-        # in .github/accepted-deletes.txt (changed through a reviewed pull request).
-        run: ./scripts/github/validate-changeset.sh TAK-${{ vars.DEMO_STACK_NAME }}-BaseInfra
-      - name: Deploy Demo
-        run: npm run cdk deploy -- $CDK_CONTEXT --require-approval never
+        # in .github/accepted-deletes.txt (changed through a reviewed pull request). A change set that
+        # passes is kept for the apply job. A blocked one is deleted, so it cannot be executed.
+        run: |
+          ./scripts/github/validate-changeset.sh "$STACK_NAME" "${{ steps.names.outputs.change_set }}"
+          STATUS=$(aws cloudformation describe-change-set --stack-name "$STACK_NAME" \
+            --change-set-name "${{ steps.names.outputs.change_set }}" --query Status --output text 2>/dev/null || true)
+          if [ "$STATUS" = "CREATE_COMPLETE" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Summarize Change Set
+        if: steps.validate.outputs.has_changes == 'true'
+        run: |
+          {
+            ./scripts/github/summarize-changeset.sh "$STACK_NAME" "${{ steps.names.outputs.change_set }}"
+            echo ""
+            echo "### CDK security diff"
+            echo ""
+            echo '```'
+            awk '/^(IAM Statement Changes|IAM Policy Changes|Security Group Changes)/ { p = 1 } p && /^[┌│├└]|^\(NOTE|^(IAM|Security)/ { print; next } { p = 0 }' diff.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Nothing to deploy
+        if: steps.validate.outputs.has_changes != 'true'
+        run: echo "The stack is already up to date." >> "$GITHUB_STEP_SUMMARY"
+  apply:
+    runs-on: ubuntu-latest
+    environment: demo
+    needs: plan
+    if: needs.plan.outputs.has_changes == 'true'
+    env:
+      STACK_NAME: TAK-${{ vars.DEMO_STACK_NAME }}-BaseInfra
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.DEMO_AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.DEMO_AWS_REGION }}
+          role-session-name: GitHubActions-Demo-Apply
+      - name: Execute Change Set
+        run: ./scripts/github/execute-changeset.sh "$STACK_NAME" "${{ needs.plan.outputs.change_set }}"
