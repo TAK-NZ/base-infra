@@ -11,6 +11,7 @@
 ## Version History
 
 ### Pending Release
+- :arrow_up: Update `aws-cdk-lib` 2.278.0 to 2.279.0. It bundles `minimatch` 11.0.12, which clears GHSA-3924-r96c-gp9w (Dependabot alert 44) and the two low `npm audit` findings from the bundled 11.0.9 copy. Remove `.npmrc` (`audit-level=critical`), which existed only for that finding, so `npm audit` fails on any severity again
 - :pencil2: Reword the notes on the change-set check, the override and the emergency path in `docs/AWS_GITHUB_SETUP.md` section 5, and the changelog entries for the Demo Deployment change
 - :arrow_up: `aws-cdk-lib` 2.278.0 and `aws-cdk` 2.1149.0 are already the latest releases, so they stay. Update `cross-spawn` 7.0.6 to 7.1.2 (critical advisories GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, a dev-only dependency of jest) and `minimatch` 11.0.9 to 11.0.10 (GHSA-3924-r96c-gp9w) in `package-lock.json`. Nothing else in the lock file changes
 - :rocket: Add `.npmrc` with `audit-level=critical`, as in the other TAK-NZ CDK repositories. `npm audit` now exits 0. The two low findings that remain come from the `minimatch` 11.0.9 copy bundled inside `aws-cdk-lib`, which npm overrides cannot change; the file says why and when to check again
