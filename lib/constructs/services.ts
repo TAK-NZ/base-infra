@@ -330,7 +330,7 @@ export function createMapBuildInstanceRole(
   // .github/workflows/update-linz-tiles.yml used to perform from CI.
   // Read-only describe/list plus exactly the two mutating calls needed;
   // no broader ecs:* access.
-  role.addToPolicy(new PolicyStatement({
+  role.addToPrincipalPolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: [
       'ecs:ListServices',
@@ -340,13 +340,13 @@ export function createMapBuildInstanceRole(
     resources: ['*'],  // Describe/List ECS APIs do not support resource-level
                         // scoping to a specific cluster ARN.
   }));
-  role.addToPolicy(new PolicyStatement({
+  role.addToPrincipalPolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ['ecs:RegisterTaskDefinition'],
     resources: ['*'],  // RegisterTaskDefinition has no meaningful resource
                         // scope either -- it registers a new family/revision.
   }));
-  role.addToPolicy(new PolicyStatement({
+  role.addToPrincipalPolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ['ecs:UpdateService'],
     resources: [
@@ -357,7 +357,7 @@ export function createMapBuildInstanceRole(
   // RegisterTaskDefinition -- ECS validates the caller can pass those roles
   // when it registers a revision reusing them. Scoped to roles tagged for
   // this cluster's tasks rather than left open.
-  role.addToPolicy(new PolicyStatement({
+  role.addToPrincipalPolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ['iam:PassRole'],
     resources: [`arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:role/*`],
@@ -371,7 +371,7 @@ export function createMapBuildInstanceRole(
   // Allow the instance to terminate itself on completion/failure, scoped to
   // instances carrying this build's tag -- avoids needing a broader
   // ec2:TerminateInstances grant.
-  role.addToPolicy(new PolicyStatement({
+  role.addToPrincipalPolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ['ec2:TerminateInstances'],
     resources: ['*'],
@@ -396,7 +396,7 @@ export function createMapBuildInstanceRole(
     assumedBy: new cdk.aws_iam.ServicePrincipal('scheduler.amazonaws.com'),
     description: 'EventBridge Scheduler execution role for the offline map build stale-instance safety net',
   });
-  schedulerRole.addToPolicy(new PolicyStatement({
+  schedulerRole.addToPrincipalPolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ['ec2:TerminateInstances'],
     resources: ['*'],
