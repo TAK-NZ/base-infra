@@ -11,6 +11,11 @@
 ## Version History
 
 ### Pending Release
+- :arrow_up: Upgrade `aws-cdk-lib` 2.279.0 to 2.280.0 and the `aws-cdk` CLI 2.1149.0 to 2.1153.0 (`constructs` is already latest at 10.8.1)
+- :arrow_up: Both Lambda functions in the stack move from Node.js 24 to Node.js 26. CDK generates them (restrict default security group, and S3 auto-delete objects in `dev-test`) and takes their runtime from `aws-cdk-lib`
+- :rocket: Replace the deprecated `Role#addToPolicy` with `addToPrincipalPolicy`. The templates do not change
+- :arrow_up: Update `semver` and `minimatch` in `package-lock.json` for GHSA-rfgr-cjwv-66j6 and GHSA-p9q2-3w37-w9wr in the Jest tree
+- :bug: Restore `.npmrc` with `audit-level=critical`. `aws-cdk-lib` 2.280.0 bundles `minimatch` 11.0.22 (GHSA-p9q2-3w37-w9wr, moderate), which no override can change; `npm audit` still lists it but exits 0
 - :rocket: `Test CDK code` also runs when a draft pull request is marked ready for review. It skips drafts, and `build-test` is a required check that a skipped job satisfies, so a pull request opened as a draft could be merged without the CDK tests having run unless a commit was pushed after it was marked ready. The `pull_request` trigger now lists `ready_for_review`.
 - :rocket: Split Demo Deployment into a plan job and an apply job. The plan job makes the CloudFormation change set with `cdk deploy --method=prepare-change-set`, blocks resource deletes that are not in `.github/accepted-deletes.txt`, and writes the resource changes and the IAM and security group changes to the job summary. The apply job executes exactly that change set with the new `scripts/github/execute-changeset.sh` and never runs `cdk deploy`. A run with no changes skips apply. Production Deployment is unchanged. This is the rehearsal for the same split in production, where a reviewer on the `production` environment will see the plan before approving
 - :rocket: `validate-changeset.sh` accepts an existing change set name as a second argument and checks that one instead of creating its own. A change set that passes is kept, one that fails is deleted. Without the argument it behaves as before. Add `scripts/github/summarize-changeset.sh` (Markdown summary of a change set)
