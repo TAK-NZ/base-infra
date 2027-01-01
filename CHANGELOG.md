@@ -53,6 +53,7 @@
 - :white_check_mark: Update ELB bucket policy tests to cover legacy, GovCloud and `ap-southeast-6` regions
 - :arrow_up: Upgrade dev dependencies jest to 30.5.2 and @types/jest to 30.0.0 to resolve `npm audit` findings
 - :bug: Add `js-yaml` ^4.1.1 override to remove vulnerable `sprintf-js` from the Jest tree; remove `.npmrc` `audit-level=critical` suppression
+- :pencil2: Update the licence notice in the README
 
 
 ### v1.0.0
